@@ -6,6 +6,7 @@ import android.opengl.GLES20.*
 import android.opengl.GLES30.GL_UNPACK_ROW_LENGTH
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
+import android.os.Build
 import android.os.SystemClock
 import androidx.camera.core.ImageProxy
 import java.nio.ByteBuffer
@@ -29,6 +30,7 @@ class Viewfinder(context: Context) : GLSurfaceView(context), GLSurfaceView.Rende
     private var viewH = 0
     private var texW = 0
     private var texH = 0
+    private var uploadBuffer: ByteBuffer? = null
     private var angle = 0
     private var loaded: Bitmap? = null
     private var previous = emptyList<Recipe>()
@@ -109,8 +111,16 @@ class Viewfinder(context: Context) : GLSurfaceView(context), GLSurfaceView.Rende
 
     private fun upload(image: ImageProxy) {
         val plane = image.planes[0]
-        val bytes = plane.buffer
-        bytes.rewind()
+        val source = plane.buffer
+        source.rewind()
+        // The emulator's GL driver can hang on camera-backed buffers during surface teardown.
+        val bytes = if (Build.HARDWARE == "ranchu") {
+            val buffer = uploadBuffer?.takeIf { it.capacity() >= source.remaining() }
+                ?: ByteBuffer.allocateDirect(source.remaining()).also { uploadBuffer = it }
+            buffer.clear()
+            buffer.put(source)
+            buffer.flip()
+        } else source
         angle = image.imageInfo.rotationDegrees
         glPixelStorei(GL_UNPACK_ROW_LENGTH, plane.rowStride / 4)
         if (texW != image.width || texH != image.height || loaded != null) {

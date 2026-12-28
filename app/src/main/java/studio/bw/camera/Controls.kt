@@ -240,7 +240,7 @@ private fun Languages() {
 }
 
 @Composable
-private fun CropControls(model: StudioModel, edit: Editor) {
+private fun CropControls(model: StudioModel, edit: Photo) {
     val crop = edit.crop
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (format in Format.entries) {

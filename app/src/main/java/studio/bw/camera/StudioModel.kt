@@ -11,10 +11,9 @@ import kotlinx.coroutines.flow.conflate
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-data class Editor(val source: Bitmap, val preview: Bitmap, val crop: Crop, val mirror: Boolean,
-                  val initialCrop: Crop = crop)
-data class Saved(val uri: Uri, val shot: Shot? = null, val format: Format = Format.ORIGINAL,
-                 val recipe: Recipe = Recipe())
+data class Photo(val source: Bitmap, val preview: Bitmap, val crop: Crop, val mirror: Boolean,
+                 val initialCrop: Crop = crop)
+data class ShotReview(val photo: Photo, val recipe: Recipe, val uri: Uri? = null)
 
 class StudioModel(private val app: Application) : AndroidViewModel(app) {
     var settings by mutableStateOf(Settings())
@@ -27,9 +26,12 @@ class StudioModel(private val app: Application) : AndroidViewModel(app) {
     var timer by mutableIntStateOf(0)
     var flash by mutableStateOf(false)
     var front by mutableStateOf(false)
-    var editor by mutableStateOf<Editor?>(null)
+    var editor by mutableStateOf<Photo?>(null)
         private set
-    var saved by mutableStateOf<Saved?>(null)
+    var review by mutableStateOf<ShotReview?>(null)
+        private set
+    val photo get() = review?.photo ?: editor
+    var savedCopy by mutableStateOf<Uri?>(null)
     var message by mutableIntStateOf(0)
     private var pending: Job? = null
     private var beforeEdit: Pair<Recipe, String?>? = null
@@ -69,7 +71,7 @@ class StudioModel(private val app: Application) : AndroidViewModel(app) {
     private fun runTask(error: Int, block: suspend () -> Unit) {
         if (busy || !ready) return
         busy = true
-        saved = null
+        savedCopy = null
         pending = viewModelScope.launch {
             try {
                 block()
@@ -90,9 +92,11 @@ class StudioModel(private val app: Application) : AndroidViewModel(app) {
         if (countdown > 0) pending?.cancel()
     }
 
-    private suspend fun export(image: Bitmap, crop: Crop, mirror: Boolean, recipe: Recipe): Uri =
+    private suspend fun export(photo: Photo, recipe: Recipe): Uri =
         withContext(Dispatchers.IO) {
-            val result = render(app.resources, image, crop.frame(image.width, image.height, mirror), recipe)
+            val image = photo.source
+            val frame = photo.crop.frame(image.width, image.height, photo.mirror)
+            val result = render(app.resources, image, frame, recipe)
             try {
                 saveJpeg(app.contentResolver, result)
             } finally {
@@ -100,7 +104,10 @@ class StudioModel(private val app: Application) : AndroidViewModel(app) {
             }
         }
 
-    fun shoot(session: CameraSession) = runTask(R.string.capture_error) {
+    fun shoot(
+        capture: suspend (Boolean) -> Shot,
+        save: suspend (Photo, Recipe) -> Uri = ::export
+    ) = runTask(R.string.capture_error) {
         val recipe = settings.recipe
         val format = settings.format
         for (second in timer downTo 1) {
@@ -108,30 +115,43 @@ class StudioModel(private val app: Application) : AndroidViewModel(app) {
             delay(1000)
         }
         countdown = 0
-        val shot = session.shoot(flash)
-        val uri = export(shot.image, Crop(format, shot.rotation), shot.mirror, recipe)
-        saved = Saved(uri, shot, format, recipe)
+        val shot = capture(flash)
+        val photo = preparePhoto(shot.image, Crop(format, shot.rotation), shot.mirror)
+        val current = ShotReview(photo, recipe)
+        review = current
+        val uri = save(photo, recipe)
+        // Leaving the review during export must not reopen it when saving finishes.
+        if (review === current) review = current.copy(uri = uri)
     }
 
-    private suspend fun beginEdit(image: Bitmap, crop: Crop, mirror: Boolean) {
-        val preview = withContext(Dispatchers.Default) {
+    fun dismissReview() {
+        review = null
+    }
+
+    private suspend fun preparePhoto(image: Bitmap, crop: Crop, mirror: Boolean): Photo =
+        withContext(Dispatchers.Default) {
             val scale = minOf(1f, 2048f / max(image.width, image.height))
-            Bitmap.createScaledBitmap(image, (image.width * scale).roundToInt().coerceAtLeast(1),
+            val preview = Bitmap.createScaledBitmap(image, (image.width * scale).roundToInt().coerceAtLeast(1),
                 (image.height * scale).roundToInt().coerceAtLeast(1), true)
+            Photo(image, preview, crop, mirror)
         }
+
+    private fun beginEdit(photo: Photo) {
         beforeEdit = settings.recipe to settings.selected
-        editor = Editor(image, preview, crop, mirror)
+        editor = photo
     }
 
     fun importPhoto(uri: Uri) = runTask(R.string.import_error) {
         val image = withContext(Dispatchers.IO) { loadPhoto(app.contentResolver, uri) }
-        beginEdit(image, Crop(), false)
+        beginEdit(preparePhoto(image, Crop(), false))
     }
 
-    fun editShot(item: Saved) = runTask(R.string.import_error) {
-        val shot = checkNotNull(item.shot)
-        beginEdit(shot.image, Crop(item.format, shot.rotation), shot.mirror)
+    fun editShot() {
+        if (busy) return
+        val item = review ?: return
+        beginEdit(item.photo)
         settings = settings.copy(recipe = item.recipe, selected = null)
+        review = null
     }
 
     fun updateCrop(crop: Crop) {
@@ -156,10 +176,10 @@ class StudioModel(private val app: Application) : AndroidViewModel(app) {
     fun saveEdit() {
         val edit = editor ?: return
         runTask(R.string.save_error) {
-            val uri = export(edit.source, edit.crop, edit.mirror, settings.recipe)
+            val uri = export(edit, settings.recipe)
             beforeEdit = null
             editor = null
-            saved = Saved(uri)
+            savedCopy = uri
         }
     }
 }

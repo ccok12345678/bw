@@ -40,6 +40,8 @@
     <string name="open_panel">展開控制面板</string>
     <string name="close_panel">收起控制面板</string>
     <string name="take_photo">拍照</string>
+    <string name="shot_preview">拍攝照片預覽</string>
+    <string name="back_to_camera">繼續拍攝</string>
     <string name="switch_camera">切換鏡頭</string>
     <string name="pick_photo">匯入照片</string>
     <string name="save_copy">另存新照片</string>
@@ -47,6 +49,7 @@
     <string name="save">儲存</string>
     <string name="edit">編輯</string>
     <string name="share">分享</string>
+    <string name="saving">儲存中…</string>
     <string name="saved">已存入 BW</string>
     <string name="new_filter">儲存濾鏡</string>
     <string name="filter_name">濾鏡名稱</string>

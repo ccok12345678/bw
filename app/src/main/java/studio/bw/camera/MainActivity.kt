@@ -73,9 +73,11 @@ private fun Studio(model: StudioModel) {
     val owner = LocalLifecycleOwner.current
     val session = remember { CameraSession() }
     val edit = model.editor
+    val review = model.review
+    val photo = model.photo
     var open by remember(edit?.source) { mutableStateOf(false) }
     var tab by remember(edit?.source) { mutableIntStateOf(0) }
-    var samples by remember(edit?.source) { mutableStateOf(emptyList<Bitmap>()) }
+    var samples by remember(photo?.source) { mutableStateOf(emptyList<Bitmap>()) }
     var discard by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     var filterHint by remember { mutableStateOf<Int?>(null) }
@@ -104,11 +106,11 @@ private fun Studio(model: StudioModel) {
         else request.launch(Manifest.permission.CAMERA)
     }
 
-    val saved = model.saved
+    val saved = model.savedCopy
     LaunchedEffect(saved) {
         if (saved != null) {
             delay(5500)
-            model.saved = null
+            model.savedCopy = null
         }
     }
     LaunchedEffect(model.message) {
@@ -123,8 +125,9 @@ private fun Studio(model: StudioModel) {
             filterHint = null
         }
     }
-    BackHandler(enabled = open || edit != null || model.busy) {
+    BackHandler(enabled = open || edit != null || review != null || model.busy) {
         when {
+            review != null -> model.dismissReview()
             model.busy -> model.cancelTimer()
             open -> open = false
             else -> discard = true
@@ -142,18 +145,18 @@ private fun Studio(model: StudioModel) {
         val panelLimit = if (wide) maxHeight else maxHeight * .4f
         val frameArea: @Composable (Modifier) -> Unit = { modifier ->
             Box(modifier, contentAlignment = Alignment.Center) {
-                if (edit == null && (!granted || session.failed)) {
+                if (photo == null && (!granted || session.failed)) {
                     Access(granted, denied, allow) { retry++; session.clearFailure() }
                 } else {
-                    key(retry, edit?.source, model.front) {
-                        Finder(model, session, wide, open, tab,
+                    key(retry, photo?.source, model.front) {
+                        Finder(model, session, wide, open && review == null, tab,
                             setOpen = { open = it },
                             hint = { filterHint = it },
                             samples = { samples = it })
                     }
                 }
                 val hint = filterHint
-                AnimatedVisibility(hint != null, enter = fadeIn(), exit = fadeOut()) {
+                AnimatedVisibility(hint != null && review == null, enter = fadeIn(), exit = fadeOut()) {
                     val index = hint ?: model.settings.index
                     val name = model.settings.favorites.getOrNull(index - Preset.entries.size)?.name
                         ?: stringResource(model.settings.recipe.preset.label)
@@ -164,7 +167,7 @@ private fun Studio(model: StudioModel) {
                     Text(stringResource(model.message), Modifier.align(Alignment.TopCenter).padding(12.dp)
                         .background(Color.DarkGray, CircleShape).padding(horizontal = 18.dp, vertical = 10.dp))
                 } else if (saved != null) {
-                    SavedBar(saved, Modifier.align(Alignment.TopCenter).padding(10.dp)) { model.editShot(saved) }
+                    SavedBar(saved, Modifier.align(Alignment.TopCenter).padding(10.dp))
                 }
             }
         }
@@ -175,24 +178,28 @@ private fun Studio(model: StudioModel) {
             }
         }
         val dock: @Composable () -> Unit = {
-            Dock(model, session, wide, compact, open, { open = it },
-                pickPhoto = { pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
-                close = { discard = true })
+            if (review != null) {
+                ReviewDock(review.uri, model.busy, wide, model::editShot, model::dismissReview)
+            } else {
+                Dock(model, session, wide, compact, open, { open = it },
+                    pickPhoto = { pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                    close = { discard = true })
+            }
         }
         if (wide) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 frameArea(Modifier.weight(1f).fillMaxHeight())
-                panel(Modifier.width(panelWidth))
+                if (review == null) panel(Modifier.width(panelWidth))
                 dock()
             }
         } else {
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                 frameArea(Modifier.weight(1f).fillMaxWidth())
-                panel(Modifier.padding(horizontal = 8.dp))
+                if (review == null) panel(Modifier.padding(horizontal = 8.dp))
                 dock()
             }
         }
-        if (model.busy) {
+        if (model.busy && review == null) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(.22f))
                 .clickable(interactionSource = null, indication = null) { model.cancelTimer() },
                 contentAlignment = Alignment.Center) {
@@ -226,20 +233,47 @@ private fun Access(granted: Boolean, denied: Boolean, allow: () -> Unit, retry: 
 }
 
 @Composable
-private fun SavedBar(item: Saved, modifier: Modifier, edit: () -> Unit) {
+private fun ShareButton(uri: Uri?) {
     val context = LocalContext.current
+    Glyph(Icons.Outlined.Share, R.string.share, enabled = uri != null) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, null))
+    }
+}
+
+@Composable
+private fun SavedBar(uri: Uri, modifier: Modifier) {
     Row(modifier.background(Color.Black.copy(.84f), CircleShape).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.saved), color = Muted, fontSize = 13.sp)
-        if (item.shot != null) TextButton(onClick = edit) { Text(stringResource(R.string.edit)) }
-        Glyph(Icons.Outlined.Share, R.string.share) {
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/jpeg"
-                putExtra(Intent.EXTRA_STREAM, item.uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intent, null))
+        ShareButton(uri)
+    }
+}
+
+@Composable
+private fun ReviewDock(uri: Uri?, saving: Boolean, wide: Boolean, edit: () -> Unit, resume: () -> Unit) {
+    val status = when {
+        saving -> R.string.saving
+        uri != null -> R.string.saved
+        else -> R.string.save_error
+    }
+    val actions: @Composable () -> Unit = {
+        Glyph(Icons.Outlined.Edit, R.string.edit, enabled = !saving, action = edit)
+        FilledIconButton(onClick = resume, modifier = Modifier.size(60.dp)) {
+            Icon(Icons.Outlined.PhotoCamera, stringResource(R.string.back_to_camera), Modifier.size(30.dp))
         }
+        ShareButton(uri)
+    }
+    Column(if (wide) Modifier.fillMaxHeight().width(104.dp) else Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+        Text(stringResource(status), Modifier.padding(8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            color = Muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+        if (wide) actions() else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically) { actions() }
     }
 }
 
@@ -269,7 +303,7 @@ private fun Dock(model: StudioModel, session: CameraSession, wide: Boolean, comp
         val color = if (enabled) Color.White else Color.DarkGray
         Box(Modifier.size(size).clip(CircleShape).border(2.dp, color, CircleShape)
             .semantics { contentDescription = label }.clickable(enabled = enabled, role = Role.Button) {
-                if (editing) model.saveEdit() else model.shoot(session)
+                if (editing) model.saveEdit() else model.shoot(session::shoot)
             }.padding(6.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
             if (editing) Icon(Icons.Outlined.Check, null, Modifier.size(32.dp), tint = Color.Black)
         }

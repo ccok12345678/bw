@@ -54,7 +54,9 @@ class CameraSession {
                 val hasBack = source.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
                 val hasFront = source.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
                 canFlip = hasBack && hasFront
-                front = (preferFront && hasFront) || !hasBack
+                val useFront = (preferFront && hasFront) || !hasBack
+                if (front != useFront) zoom = 1f
+                front = useFront
                 val lens = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 val rotation = view.display?.rotation ?: android.view.Surface.ROTATION_0
                 val sizes = ResolutionSelector.Builder()
@@ -77,6 +79,8 @@ class CameraSession {
                     .build()
                 capture = still
                 camera = source.bindToLifecycle(owner, lens, frames, still)
+                // The camera is released during photo review. Restore zoom on the same lens.
+                if (zoom != 1f) zoomBy(1f)
             } catch (_: Exception) {
                 failed = true
             }
@@ -93,7 +97,6 @@ class CameraSession {
         capture = null
         analysis = null
         provider = null
-        zoom = 1f
     }
 
     fun focus(point: Point) {

@@ -29,25 +29,26 @@ import kotlin.math.abs
 @Composable
 fun Finder(model: StudioModel, session: CameraSession, landscape: Boolean, open: Boolean,
            tab: Int, setOpen: (Boolean) -> Unit, hint: (Int) -> Unit, samples: (List<Bitmap>) -> Unit) {
-    val edit = model.editor
+    val photo = model.photo
+    val review = model.review
     val state = model.settings
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val view = remember { Viewfinder(context) }
-    val cropping = open && tab == 2 && edit != null
+    val cropping = open && tab == 2 && model.editor != null
     var focus by remember { mutableStateOf<Offset?>(null) }
-    val crop = edit?.crop ?: Crop(state.format)
-    val ratio = if (edit != null) {
-        val frame = crop.frame(edit.source.width, edit.source.height)
+    val crop = photo?.crop ?: Crop(state.format)
+    val ratio = if (photo != null) {
+        val frame = crop.frame(photo.source.width, photo.source.height)
         frame.width.toFloat() / frame.height
     } else state.format.aspect(landscape)
-    val display = Display(edit?.preview, crop, edit?.mirror ?: session.front, state.recipe,
+    val display = Display(photo?.preview, crop, photo?.mirror ?: session.front, review?.recipe ?: state.recipe,
         if (open && tab == 0) state.recipes else emptyList())
 
     DisposableEffect(view, owner) {
         view.onSamples = samples
         view.onFailure = { model.message = R.string.graphics_error }
-        if (edit == null) session.bind(context, owner, view, model.front)
+        if (photo == null) session.bind(context, owner, view, model.front)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> view.onResume()
@@ -60,7 +61,7 @@ fun Finder(model: StudioModel, session: CameraSession, landscape: Boolean, open:
             view.onSamples = {}
             view.onFailure = {}
             owner.lifecycle.removeObserver(observer)
-            if (edit == null) session.unbind()
+            if (photo == null) session.unbind()
         }
     }
     LaunchedEffect(focus) {
@@ -71,6 +72,13 @@ fun Finder(model: StudioModel, session: CameraSession, landscape: Boolean, open:
     }
     Box(Modifier.aspectRatio(ratio)) {
         AndroidView(factory = { view }, modifier = Modifier.matchParentSize(), update = { it.update(display) })
+        if (review != null) {
+            val label = stringResource(R.string.shot_preview)
+            Box(Modifier.matchParentSize().semantics { contentDescription = label }
+                .clickable(interactionSource = null, indication = null,
+                    onClickLabel = stringResource(R.string.back_to_camera), onClick = model::dismissReview))
+            return@Box
+        }
         Canvas(Modifier.matchParentSize().pointerInput(cropping, view) {
             val threshold = 40.dp.toPx()
             awaitEachGesture {
@@ -90,7 +98,7 @@ fun Finder(model: StudioModel, session: CameraSession, landscape: Boolean, open:
                             val x = (if (it.mirror) -shift.x else shift.x) / size.width
                             model.updateCrop(it.crop.pan(it.source.width, it.source.height, x, shift.y / size.height, zoom))
                         }
-                    } else if (pinch && edit == null && zoom != 1f) {
+                    } else if (pinch && photo == null && zoom != 1f) {
                         session.zoomBy(zoom)
                     }
                     event.changes.forEach { it.consume() }
@@ -103,7 +111,7 @@ fun Finder(model: StudioModel, session: CameraSession, landscape: Boolean, open:
                             model.settings = current.choose(current.index + if (delta.x < 0) 1 else -1)
                             hint(model.settings.index)
                         }
-                        !moved && edit == null -> view.frame?.let { frame ->
+                        !moved && photo == null -> view.frame?.let { frame ->
                             focus = down.position
                             session.focus(frame.at(down.position.x / size.width, down.position.y / size.height))
                         }
@@ -111,7 +119,7 @@ fun Finder(model: StudioModel, session: CameraSession, landscape: Boolean, open:
                 }
             }
         }) {
-            if (cropping || (edit == null && state.grid)) {
+            if (cropping || (photo == null && state.grid)) {
                 for (i in 1..2) {
                     val x = size.width * i / 3
                     val y = size.height * i / 3
@@ -124,7 +132,7 @@ fun Finder(model: StudioModel, session: CameraSession, landscape: Boolean, open:
                 drawCircle(Color.White, 30.dp.toPx(), it, style = Stroke(1.dp.toPx()))
             }
         }
-        if (edit == null && session.camera != null) {
+        if (photo == null && session.camera != null) {
             val zoomLabel = stringResource(R.string.zoom)
             val number = String.format(Locale.ROOT, "%.1f", session.zoom).removeSuffix(".0")
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).size(46.dp)

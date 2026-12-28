@@ -40,6 +40,8 @@
     <string name="open_panel">Show controls</string>
     <string name="close_panel">Hide controls</string>
     <string name="take_photo">Take photo</string>
+    <string name="shot_preview">Captured photo preview</string>
+    <string name="back_to_camera">Back to camera</string>
     <string name="switch_camera">Switch camera</string>
     <string name="pick_photo">Import photo</string>
     <string name="save_copy">Save copy</string>
@@ -47,6 +49,7 @@
     <string name="save">Save</string>
     <string name="edit">Edit</string>
     <string name="share">Share</string>
+    <string name="saving">Saving…</string>
     <string name="saved">Saved to BW</string>
     <string name="new_filter">Save filter</string>
     <string name="filter_name">Filter name</string>
