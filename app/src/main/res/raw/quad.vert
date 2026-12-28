@@ -1,0 +1,10 @@
+#version 300 es
+uniform bool screen;
+out highp vec2 position;
+
+void main() {
+    vec2 corner = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
+    // Camera, Bitmap and glReadPixels all use the first row as the top row.
+    position = screen ? vec2(corner.x, 1.0 - corner.y) : corner;
+}
