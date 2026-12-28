@@ -90,7 +90,7 @@ fun render(resources: Resources, source: Bitmap, frame: Frame, recipe: Recipe): 
         // R == G == B, so native little-endian ABGR is also ARGB.
         buffer.rewind()
         buffer.asIntBuffer().get(pixels, 0, tw * th)
-        output.setPixels(pixels, 0, tw, 0, x, y, tw, th)
+        output.setPixels(pixels, 0, tw, x, y, tw, th)
     }
     tile.recycle()
     output
