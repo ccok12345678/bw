@@ -5,3 +5,7 @@ local.properties
 *.iml
 *.jks
 gradle/wrapper/gradle-wrapper.jar
+.agents/
+skills-lock.json
+*.bundle
+
